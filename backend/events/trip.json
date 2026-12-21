@@ -1,0 +1,9 @@
+{
+  "studentName": "Piyush",
+  "platformChangeMin": 10,
+  "simulated": true,
+  "leg1": {"trainNo": "12000", "name": "Delhi to Kanpur Express", "from": "Delhi", "to": "Kanpur",
+           "schedArr": "2026-12-21T22:00:00+05:30"},
+  "leg2": {"trainNo": "13000", "name": "Kanpur to Patna Express", "from": "Kanpur", "to": "Patna",
+           "schedDep": "2026-12-21T23:30:00+05:30", "platform": "4"}
+}
