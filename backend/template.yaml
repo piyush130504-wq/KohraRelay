@@ -1,0 +1,116 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: KohraRelay - fog-proof train connection tracker with Hindi voice updates for parents
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 256
+    CodeUri: src/
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref TripsTable
+        AUDIO_BUCKET: !Ref AudioBucket
+
+Resources:
+  TripsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: tripId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tripId
+          KeyType: HASH
+
+  AudioBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-audio
+            Status: Enabled
+            ExpirationInDays: 7
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type]
+
+  CreateTripFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: create_trip.handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref TripsTable}
+        - S3CrudPolicy: {BucketName: !Ref AudioBucket}
+        - Statement:
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: '*'
+      Events:
+        Create:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: /trip, Method: POST}
+
+  GetTripFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: get_trip.handler
+      Policies:
+        - DynamoDBReadPolicy: {TableName: !Ref TripsTable}
+        - S3ReadPolicy: {BucketName: !Ref AudioBucket}
+      Events:
+        Get:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/trip/{id}', Method: GET}
+
+  SimulateFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: simulate.handler
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref TripsTable}
+        - S3CrudPolicy: {BucketName: !Ref AudioBucket}
+        - Statement:
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: '*'
+      Events:
+        Tick:
+          Type: HttpApi
+          Properties: {ApiId: !Ref Api, Path: '/trip/{id}/simulate', Method: POST}
+
+  CheckAllFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: check_all.handler
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref TripsTable}
+        - S3CrudPolicy: {BucketName: !Ref AudioBucket}
+        - Statement:
+            - Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: '*'
+      Events:
+        Every5Min:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+
+Outputs:
+  ApiUrl:
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'
+  AudioBucketName:
+    Value: !Ref AudioBucket
