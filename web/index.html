@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KohraRelay</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&family=Hind:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--fog:#E4E9EC;--ink:#1D2830;--mute:#566670;--line:#C3CDD3;--green:#1F7A4D;--amber:#F2B01E;--red:#C0392B}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fog);color:var(--ink);font:400 17px/1.5 Hind,system-ui,sans-serif}
+.wrap{max-width:480px;margin:0 auto;padding:20px 16px 56px}
+h1,h2,.word,.big{font-family:"Bricolage Grotesque",Hind,system-ui,sans-serif;margin:0}
+.brand{font-size:22px;font-weight:800;margin-bottom:18px}
+h2{font-size:18px;font-weight:600;margin:28px 0 8px}
+p{margin:0}.mute{color:var(--mute)}.err{background:#F6D7D3;color:#6B1B12;padding:10px 12px;border-radius:8px;margin:0 0 14px}
+.panel{border-radius:22px;padding:26px 24px 24px}
+.panel.GREEN{background:var(--green);color:#fff}
+.panel.AMBER{background:var(--amber);color:#2B2100}
+.panel.RED{background:var(--red);color:#fff}
+.word{font-size:22px;font-weight:600}
+.big{font-size:96px;font-weight:800;line-height:1;margin-top:10px;letter-spacing:-2px}
+.big small{font-size:28px;font-weight:600;letter-spacing:0;margin-left:6px}
+.sub{margin-top:4px;opacity:.9}
+.say{margin-top:18px;font-size:20px;font-weight:600;line-height:1.35}
+.hi{margin-top:14px;font-size:24px;line-height:1.5;font-weight:600}
+.row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row span:first-child{color:var(--mute)}.row span:last-child{text-align:right;font-weight:600}
+.warn{color:#8A5A00}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.btn{font:600 17px Hind,sans-serif;background:var(--ink);color:#fff;border:0;border-radius:12px;padding:13px 18px;cursor:pointer;width:100%}
+.btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
+.btn:disabled{opacity:.5;cursor:wait}
+.btn:focus-visible,input:focus-visible,a:focus-visible,audio:focus-visible{outline:3px solid #2B6CB0;outline-offset:2px}
+.demo{margin-top:28px;border:1.5px dashed var(--mute);border-radius:14px;padding:14px}
+.demo p{margin-bottom:10px;color:var(--mute);font-size:15px}
+label{display:block;font-size:15px;color:var(--mute);margin-bottom:10px}
+input{display:block;width:100%;margin-top:3px;font:400 17px Hind,sans-serif;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+fieldset{border:0;border-top:1px solid var(--line);padding:14px 0 0;margin:14px 0 0}
+legend{font:600 18px "Bricolage Grotesque",sans-serif;padding-right:10px;color:var(--ink)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.player{margin-top:18px}.player p{font-weight:600;margin-bottom:8px}audio{width:100%}
+a{color:#1F5E9C}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script>
+// 1) Paste your SAM ApiUrl output here (no trailing slash needed).
+const API = "PASTE_API_URL_HERE".replace(/\/$/, "");
+
+const { useState, useEffect, useRef } = React;
+const html = htm.bind(React.createElement);
+
+const WORD = { GREEN: "On track", AMBER: "Cutting it close", RED: "Likely missed" };
+const HI = { GREEN: "सब ठीक है", AMBER: "थोड़ा टाइट है", RED: "ट्रेन छूट सकती है" };
+
+async function api(path, opts) {
+  const r = await fetch(API + path, opts);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Request failed");
+  return d;
+}
+const minsAgo = iso => Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+const fmt = iso => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function useRoute() {
+  const [h, setH] = useState(location.hash);
+  useEffect(() => {
+    const f = () => setH(location.hash);
+    addEventListener("hashchange", f);
+    return () => removeEventListener("hashchange", f);
+  }, []);
+  const m = h.match(/^#\/(t|p)\/(.+)$/);
+  return m ? { kind: m[1], id: m[2] } : { kind: "new" };
+}
+
+function useTrip(id) {
+  const [trip, setTrip] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      try { const d = await api("/trip/" + id); if (live) { setTrip(d); setErr(""); } }
+      catch (e) { if (live) setErr(e.message); }
+    };
+    load();
+    const t = setInterval(load, 10000);
+    return () => { live = false; clearInterval(t); };
+  }, [id]);
+  return { trip, setTrip, err };
+}
+
+function Shell({ children }) {
+  return html`<main class="wrap">
+    <h1 class="brand">KohraRelay</h1>
+    ${API.includes("PASTE") && html`<p class="err">Set the API URL at the top of index.html.</p>`}
+    ${children}
+  </main>`;
+}
+
+function Field({ label, ...p }) {
+  return html`<label>${label}<input ...${p} /></label>`;
+}
+
+const pad = n => String(n).padStart(2, "0");
+function localDT(h, m) {
+  const d = new Date(); d.setHours(h, m, 0, 0);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function Setup() {
+  const [f, setF] = useState({
+    studentName: "", t1: "12000", n1: "Delhi to Kanpur Express", f1: "Delhi", to1: "Kanpur", arr: localDT(22, 0),
+    t2: "13000", n2: "Kanpur to Patna Express", f2: "Kanpur", to2: "Patna", dep: localDT(23, 30), platform: "4",
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const set = k => e => setF({ ...f, [k]: e.target.value });
+  const submit = async e => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try {
+      const d = await api("/trip", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          studentName: f.studentName, simulated: true, platformChangeMin: 10,
+          leg1: { trainNo: f.t1, name: f.n1, from: f.f1, to: f.to1, schedArr: f.arr + ":00+05:30" },
+          leg2: { trainNo: f.t2, name: f.n2, from: f.f2, to: f.to2, schedDep: f.dep + ":00+05:30", platform: f.platform },
+        }),
+      });
+      location.hash = "#/t/" + d.tripId;
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
+  const F = (label, k, extra) => html`<${Field} label=${label} value=${f[k]} onInput=${set(k)} required ...${extra || {}} />`;
+  return html`<${Shell}>
+    <p class="mute" style="margin-bottom:16px">Enter both trains. We watch the fog delay and tell you, and your parents, if the connection is at risk.</p>
+    <form onSubmit=${submit}>
+      ${F("Your first name", "studentName", { placeholder: "Piyush", maxLength: 40 })}
+      <fieldset><legend>First train</legend>
+        <div class="two">${F("Train number", "t1")}${F("Name", "n1")}</div>
+        <div class="two">${F("From", "f1")}${F("To", "to1")}</div>
+        ${F("Scheduled arrival", "arr", { type: "datetime-local" })}
+      </fieldset>
+      <fieldset><legend>Connecting train</legend>
+        <div class="two">${F("Train number", "t2")}${F("Name", "n2")}</div>
+        <div class="two">${F("From", "f2")}${F("To", "to2")}</div>
+        <div class="two">${F("Scheduled departure", "dep", { type: "datetime-local" })}${F("Platform", "platform")}</div>
+      </fieldset>
+      ${err && html`<p class="err">${err}</p>`}
+      <button class="btn" disabled=${busy} style="margin-top:14px">${busy ? "Starting…" : "Start tracking"}</button>
+    </form>
+  <//>`;
+}
+
+function Student({ id }) {
+  const { trip, setTrip, err } = useTrip(id);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [simErr, setSimErr] = useState("");
+  if (!trip) return html`<${Shell}>${err
+    ? html`<p class="err">${err}</p><a href="#/">Start a new trip</a>`
+    : html`<p class="mute">Loading trip…</p>`}<//>`;
+
+  const s = trip.status, m = trip.margin, age = minsAgo(trip.feedUpdatedAt), stale = age > 10;
+  const link = `${location.origin}${location.pathname}#/p/${id}`;
+  const simulate = async () => {
+    setBusy(true); setSimErr("");
+    try { setTrip(await api(`/trip/${id}/simulate`, { method: "POST" })); }
+    catch (e) { setSimErr(e.message); }
+    setBusy(false);
+  };
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch (e) { prompt("Copy this link for your parents", link); }
+  };
+  const sg = trip.suggestions;
+  return html`<${Shell}>
+    <section class=${"panel " + s} aria-live="polite">
+      <p class="word">${WORD[s]}</p>
+      <p class="big">${Math.abs(m)}<small>min</small></p>
+      <p class="sub">${m >= 0 ? `to spare at ${trip.leg2.from}` : `short for ${trip.leg2.name}`}</p>
+      <p class="say">${trip.statusText}</p>
+    </section>
+
+    <div style="margin-top:8px">
+      <div class="row"><span>${trip.leg1.name}</span><span>${trip.delayMin} min late</span></div>
+      <div class="row"><span>${trip.leg2.name}</span><span>Departs ${fmt(trip.leg2.schedDep)}, platform ${trip.leg2.platform || "check board"}</span></div>
+      <div class="row"><span>Train data</span><span class=${stale ? "warn" : ""}>${age} min old${stale ? ". Old data, so we play it safe." : ""}</span></div>
+    </div>
+
+    ${s === "RED" && sg && html`
+      <h2>Next trains from ${trip.leg2.from}</h2>
+      <ul>${sg.nextTrains.map(t => html`<li key=${t.name}><span>${t.name}</span><b>${fmt(t.dep)}</b></li>`)}</ul>
+      <h2>Need a place to wait?</h2>
+      ${sg.retiringRooms.map(r => html`<p key=${r.station}><b>${r.station}:</b> ${r.note}</p>`)}`}
+
+    <h2>Your parents</h2>
+    <p class="mute" style="margin-bottom:10px">They get a short Hindi voice message every time your status changes. Send them this link once.</p>
+    <button class="btn" onClick=${copy}>${copied ? "Link copied" : "Copy parent link"}</button>
+    <p style="margin-top:10px"><a href=${"#/p/" + id} target="_blank" rel="noopener">Open parent view</a></p>
+
+    ${trip.history && trip.history.length > 1 && html`
+      <h2>Recent checks</h2>
+      <ul>${trip.history.slice(-5).reverse().map(h => html`<li key=${h.at}><span>${fmt(h.at)}</span><span>${WORD[h.status]}, ${h.delay} min late</span></li>`)}</ul>`}
+
+    <div class="demo">
+      <p>Demo controls. Moves the simulated fog feed forward one reading.</p>
+      ${simErr && html`<p class="err">${simErr}</p>`}
+      <button class="btn ghost" onClick=${simulate} disabled=${busy}>${busy ? "Updating…" : "Simulate next update"}</button>
+    </div>
+  <//>`;
+}
+
+function Parent({ id }) {
+  const { trip, err } = useTrip(id);
+  const [audio, setAudio] = useState({ key: null, url: null });
+  const latest = useRef(null);
+  useEffect(() => {
+    if (!trip) return;
+    latest.current = trip.audioUrl;
+    // Only swap the audio when a new alert arrives, so playback is not interrupted by polling.
+    if (trip.lastAlertAt !== audio.key) setAudio({ key: trip.lastAlertAt, url: trip.audioUrl });
+  }, [trip]);
+
+  if (!trip) return html`<${Shell}><p class="mute">${err ? "यह लिंक नहीं खुल रहा। कृपया दोबारा भेजने को कहें।" : "खुल रहा है…"}</p><//>`;
+  const s = trip.status;
+  return html`<${Shell}>
+    <p class="mute" style="margin-bottom:10px">${trip.studentName} की यात्रा</p>
+    <section class=${"panel " + s} aria-live="polite">
+      <p class="word">${HI[s]}</p>
+      <p class="hi">${trip.parentMessage}</p>
+    </section>
+    ${audio.url && html`<div class="player">
+      <p>संदेश सुनें</p>
+      <audio controls preload="auto" src=${audio.url}
+        onError=${() => setAudio(a => ({ ...a, url: latest.current }))}></audio>
+    </div>`}
+    <p class="mute" style="margin-top:18px">आखिरी अपडेट: ${minsAgo(trip.checkedAt)} मिनट पहले</p>
+  <//>`;
+}
+
+function App() {
+  const r = useRoute();
+  if (r.kind === "t") return html`<${Student} id=${r.id} key=${r.id} />`;
+  if (r.kind === "p") return html`<${Parent} id=${r.id} key=${r.id} />`;
+  return html`<${Setup} />`;
+}
+ReactDOM.createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>
